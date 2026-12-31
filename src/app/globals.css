@@ -7,21 +7,27 @@
   --font-mono: var(--font-geist-mono), monospace;
 }
 
-html {
+html,
+body {
   scroll-behavior: smooth;
   overscroll-behavior-y: contain;
   -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 body {
   font-family: var(--font-sans);
-  overscroll-behavior-y: contain;
   -webkit-font-smoothing: antialiased;
 }
 
-/* Native app feel: prevent accidental text selection on nav buttons */
-button,
-nav a {
-  user-select: none;
-  -webkit-user-select: none;
+/* Keep text selection enabled inside form inputs only */
+input,
+textarea,
+select,
+[contenteditable="true"] {
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
 }
