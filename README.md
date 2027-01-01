@@ -1,13 +1,14 @@
 # RupeeFlow 2027 💸
 
-**RupeeFlow 2027** is a fast, offline-first, installable **Personal Expense & Wealth Tracker** built with **Next.js** and **Firebase Cloud Firestore**. Log every single ₹1 transaction in seconds with real-time balances, custom categories (create/edit/delete), monthly opening balances & savings goals, recurring bills/SIPs, rich spending analytics, privacy mode (eye toggle), dark/light mode, and a native mobile app feel (PWA) — 100% free to self-host.
+**RupeeFlow 2027** is a simple, personal expense tracker built to log every rupee you spend or earn. It syncs live across your phone and laptop, works as an installable mobile app, and gives you clear charts of where your money goes — completely free to self-host with your own Firebase database.
 
-### What You Get
-- **0ms Instant Writes & Offline Support:** Works even without internet (IndexedDB cache) and syncs live across your phone & laptop.
-- **Daily Ledger:** Auto-fetches today's local date, supports past dates, debit/credit tracking, payment modes (Google Pay, Slice, UPI, Cash, Card, Bank), search/filters, and CSV export.
-- **Analytics (`/analytics`):** Category donut chart, daily cashflow trend, 12-month overview, payment mode breakdown, top 5 expenses, weekday vs weekend spend, investments tracker, and monthly category budgets.
-- **Recurring Bills (`/recurring`):** Track monthly rent, WiFi, EMIs, or SIPs and log them in one tap.
-- **Privacy Eye Toggle & Installable Mobile App (PWA):** Hide sensitive balances (`₹•••••`) in public and install full-screen on Android, iPhone, or Desktop.
+### What You Can Do
+- **Log Daily Expenses & Income:** Today's date is auto-filled, with support for past dates, debit/credit tracking, payment modes (Google Pay, Slice, UPI, Cash, Card, Bank), search/filters, and CSV export.
+- **Track Balances & Goals:** Set a monthly opening balance and savings target, and watch your monthly and overall balances update in real time.
+- **Custom Categories:** Add, edit, or delete your own categories with custom emojis, colors, and monthly budgets.
+- **Analytics (`/analytics`):** Category breakdown charts, daily spending trend, full-year overview, payment mode breakdown, top expenses, and budget progress bars.
+- **Recurring Bills (`/recurring`):** Save monthly bills or SIPs and log them in one tap.
+- **Privacy & Mobile App:** Toggle the eye icon to hide balances in public, switch between dark/light mode, and install it on your phone like a native app.
 
 ---
 
