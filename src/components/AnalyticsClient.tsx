@@ -35,6 +35,12 @@ import {
   formatINR,
 } from "@/lib/format";
 import { SetupBanner } from "./SetupBanner";
+import {
+  getCached,
+  setCached,
+  invalidateAllCache,
+  REFRESH_EVENT,
+} from "@/lib/client-cache";
 
 interface AnalyticsPayload {
   monthKey: string;
@@ -136,7 +142,18 @@ export function AnalyticsClient() {
   const [editingBudgetId, setEditingBudgetId] = useState<string | null>(null);
   const [budgetInput, setBudgetInput] = useState("");
 
-  const fetchAnalytics = useCallback(async (targetMonth: string) => {
+  const fetchAnalytics = useCallback(async (targetMonth: string, force = false) => {
+    const cacheKey = `analytics:${targetMonth}`;
+    if (!force) {
+      const cached = getCached<AnalyticsPayload>(cacheKey);
+      if (cached) {
+        setNeedsSetup(false);
+        setData(cached);
+        setLoading(false);
+        return;
+      }
+    }
+
     setLoading(true);
     try {
       const year = targetMonth.slice(0, 4);
@@ -152,6 +169,7 @@ export function AnalyticsClient() {
       }
       if (res.ok) {
         setNeedsSetup(false);
+        setCached(cacheKey, json);
         setData(json);
       }
     } finally {
@@ -169,6 +187,14 @@ export function AnalyticsClient() {
     }
   }, [monthKey, fetchAnalytics]);
 
+  useEffect(() => {
+    const onRefresh = () => {
+      if (monthKey) fetchAnalytics(monthKey, true);
+    };
+    window.addEventListener(REFRESH_EVENT, onRefresh);
+    return () => window.removeEventListener(REFRESH_EVENT, onRefresh);
+  }, [monthKey, fetchAnalytics]);
+
   async function saveBudget(catId: string) {
     const val = Math.max(0, Number(budgetInput) || 0);
     const res = await fetch(`/api/categories/${catId}`, {
@@ -177,8 +203,9 @@ export function AnalyticsClient() {
       body: JSON.stringify({ monthlyBudget: val }),
     });
     if (res.ok) {
+      invalidateAllCache();
       setEditingBudgetId(null);
-      await fetchAnalytics(monthKey);
+      await fetchAnalytics(monthKey, true);
     }
   }
 

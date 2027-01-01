@@ -22,6 +22,12 @@ import {
 import type { CategoryItem, RecurringBillItem } from "@/types/finance";
 import { SetupBanner } from "./SetupBanner";
 import { CategoryCreatorModal } from "./CategoryCreatorModal";
+import {
+  getCached,
+  setCached,
+  invalidateAllCache,
+  REFRESH_EVENT,
+} from "@/lib/client-cache";
 
 export function RecurringClient() {
   const [monthKey, setMonthKey] = useState<string>("");
@@ -42,7 +48,22 @@ export function RecurringClient() {
   const [payingId, setPayingId] = useState<string | null>(null);
   const [catModalOpen, setCatModalOpen] = useState(false);
 
-  const fetchBills = useCallback(async () => {
+  const fetchBills = useCallback(async (force = false) => {
+    const cacheKey = "recurring:all";
+    if (!force) {
+      const cached = getCached<{
+        bills: RecurringBillItem[];
+        categories: CategoryItem[];
+      }>(cacheKey);
+      if (cached) {
+        setNeedsSetup(false);
+        setBills(cached.bills || []);
+        setCategories(cached.categories || []);
+        setLoading(false);
+        return;
+      }
+    }
+
     setLoading(true);
     try {
       const res = await fetch("/api/recurring", { cache: "no-store" });
@@ -53,6 +74,7 @@ export function RecurringClient() {
       }
       if (res.ok) {
         setNeedsSetup(false);
+        setCached(cacheKey, json);
         setBills(json.bills || []);
         setCategories(json.categories || []);
       }
@@ -64,6 +86,12 @@ export function RecurringClient() {
   useEffect(() => {
     setMonthKey(getCurrentMonthKey());
     fetchBills();
+  }, [fetchBills]);
+
+  useEffect(() => {
+    const onRefresh = () => fetchBills(true);
+    window.addEventListener(REFRESH_EVENT, onRefresh);
+    return () => window.removeEventListener(REFRESH_EVENT, onRefresh);
   }, [fetchBills]);
 
   async function handleCreate(e: React.FormEvent) {
@@ -85,10 +113,11 @@ export function RecurringClient() {
         }),
       });
       if (res.ok) {
+        invalidateAllCache();
         setTitle("");
         setAmount("");
         setNotes("");
-        await fetchBills();
+        await fetchBills(true);
       }
     } finally {
       setSaving(false);
@@ -110,7 +139,8 @@ export function RecurringClient() {
         }),
       });
       if (res.ok) {
-        await fetchBills();
+        invalidateAllCache();
+        await fetchBills(true);
       }
     } finally {
       setPayingId(null);
@@ -123,13 +153,19 @@ export function RecurringClient() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ isActive: !bill.isActive }),
     });
-    if (res.ok) await fetchBills();
+    if (res.ok) {
+      invalidateAllCache();
+      await fetchBills(true);
+    }
   }
 
   async function handleDelete(id: string) {
     if (!confirm("Delete this recurring bill template?")) return;
     const res = await fetch(`/api/recurring/${id}`, { method: "DELETE" });
-    if (res.ok) await fetchBills();
+    if (res.ok) {
+      invalidateAllCache();
+      await fetchBills(true);
+    }
   }
 
   if (needsSetup) {
@@ -435,6 +471,7 @@ export function RecurringClient() {
         defaultKind={type}
         onClose={() => setCatModalOpen(false)}
         onCreated={(newCat) => {
+          invalidateAllCache();
           setCategories((prev) => [...prev, newCat]);
           setCategory(newCat.name);
         }}

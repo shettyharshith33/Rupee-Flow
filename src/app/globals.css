@@ -22,6 +22,17 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Prevent browser image/link long-press callouts and dragging */
+a,
+img,
+svg,
+button {
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 /* Keep text selection enabled inside form inputs only */
 input,
 textarea,

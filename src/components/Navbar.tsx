@@ -12,8 +12,10 @@ import {
   Moon,
   IndianRupee,
   Download,
+  RefreshCw,
 } from "lucide-react";
 import { usePwaInstall } from "./PwaManager";
+import { triggerAppRefresh } from "@/lib/client-cache";
 
 const NAV_ITEMS = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
@@ -24,12 +26,19 @@ const NAV_ITEMS = [
 export function Navbar() {
   const pathname = usePathname();
   const { resolvedTheme, setTheme } = useTheme();
-  const { canInstall, triggerInstall } = usePwaInstall();
+  const { canInstall, isInstalled, triggerInstall } = usePwaInstall();
   const [mounted, setMounted] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  function handleMobileRefresh() {
+    setRefreshing(true);
+    triggerAppRefresh();
+    setTimeout(() => setRefreshing(false), 700);
+  }
 
   return (
     <header
@@ -37,11 +46,16 @@ export function Navbar() {
       style={{ paddingTop: "env(safe-area-inset-top)" }}
     >
       <div className="mx-auto flex h-14 sm:h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-        <Link href="/" className="flex items-center gap-2.5 group active:scale-95 transition-transform">
-          <div className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-sm shadow-indigo-500/25">
+        <Link
+          href="/"
+          draggable={false}
+          onContextMenu={(e) => e.preventDefault()}
+          className="flex items-center gap-2.5 group active:scale-95 transition-transform"
+        >
+          <div className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-sm shadow-indigo-500/25 pointer-events-none">
             <IndianRupee className="h-4 w-4 sm:h-5 sm:w-5" />
           </div>
-          <div className="leading-tight">
+          <div className="leading-tight pointer-events-none">
             <span className="text-base font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
               RupeeFlow
             </span>
@@ -59,6 +73,8 @@ export function Navbar() {
               <Link
                 key={href}
                 href={href}
+                draggable={false}
+                onContextMenu={(e) => e.preventDefault()}
                 className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                   active
                     ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
@@ -73,6 +89,21 @@ export function Navbar() {
         </nav>
 
         <div className="flex items-center gap-2">
+          {/* Compact Refresh button — ONLY shown in installed mobile app */}
+          {mounted && isInstalled && (
+            <button
+              type="button"
+              onClick={handleMobileRefresh}
+              aria-label="Refresh data"
+              title="Refresh data"
+              className="flex md:hidden h-9 w-9 items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50 text-zinc-700 transition-transform active:scale-95 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            >
+              <RefreshCw
+                className={`h-4 w-4 ${refreshing ? "animate-spin text-indigo-600 dark:text-indigo-400" : ""}`}
+              />
+            </button>
+          )}
+
           {canInstall && (
             <button
               type="button"

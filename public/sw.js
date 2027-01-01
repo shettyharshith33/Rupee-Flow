@@ -1,4 +1,4 @@
-const CACHE_NAME = "rupeeflow-2027-v2";
+const CACHE_NAME = "rupeeflow-2027-v3";
 const STATIC_ASSETS = [
   "/",
   "/analytics",

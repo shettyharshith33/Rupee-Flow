@@ -38,7 +38,14 @@ import type {
 } from "@/types/finance";
 import { SetupBanner } from "./SetupBanner";
 import { CategoryCreatorModal } from "./CategoryCreatorModal";
+import { ManageCategoriesModal } from "./ManageCategoriesModal";
 import { OpeningBalanceModal } from "./OpeningBalanceModal";
+import {
+  getCached,
+  setCached,
+  invalidateAllCache,
+  REFRESH_EVENT,
+} from "@/lib/client-cache";
 
 export function DashboardClient() {
   const [monthKey, setMonthKey] = useState<string>("");
@@ -65,6 +72,7 @@ export function DashboardClient() {
 
   // Modals
   const [catModalOpen, setCatModalOpen] = useState(false);
+  const [manageCatsOpen, setManageCatsOpen] = useState(false);
   const [ledgerModalOpen, setLedgerModalOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<TransactionItem | null>(null);
 
@@ -77,33 +85,49 @@ export function DashboardClient() {
   // Recurring quick-pay state
   const [payingBillId, setPayingBillId] = useState<string | null>(null);
 
-  const fetchDashboard = useCallback(async (targetMonth: string) => {
-    setLoading(true);
-    setErrorMsg("");
-    try {
-      const today = getLocalTodayISO();
-      const res = await fetch(
-        `/api/dashboard?month=${encodeURIComponent(targetMonth)}&today=${encodeURIComponent(today)}`,
-        { cache: "no-store" }
-      );
-      const json = await res.json();
-      if (res.status === 503 && json.error === "MONGODB_NOT_CONFIGURED") {
-        setNeedsSetup(true);
-        setData(null);
-        return;
+  const fetchDashboard = useCallback(
+    async (targetMonth: string, force = false) => {
+      const cacheKey = `dashboard:${targetMonth}`;
+      if (!force) {
+        const cached = getCached<DashboardPayload>(cacheKey);
+        if (cached) {
+          setNeedsSetup(false);
+          setErrorMsg("");
+          setData(cached);
+          setLoading(false);
+          return;
+        }
       }
-      if (!res.ok) {
-        setErrorMsg(json.message || json.error || "Failed to load dashboard");
-        return;
+
+      setLoading(true);
+      setErrorMsg("");
+      try {
+        const today = getLocalTodayISO();
+        const res = await fetch(
+          `/api/dashboard?month=${encodeURIComponent(targetMonth)}&today=${encodeURIComponent(today)}`,
+          { cache: "no-store" }
+        );
+        const json = await res.json();
+        if (res.status === 503 && json.error === "MONGODB_NOT_CONFIGURED") {
+          setNeedsSetup(true);
+          setData(null);
+          return;
+        }
+        if (!res.ok) {
+          setErrorMsg(json.message || json.error || "Failed to load dashboard");
+          return;
+        }
+        setNeedsSetup(false);
+        setCached(cacheKey, json);
+        setData(json);
+      } catch {
+        setErrorMsg("Could not reach the server. Please check your connection.");
+      } finally {
+        setLoading(false);
       }
-      setNeedsSetup(false);
-      setData(json);
-    } catch {
-      setErrorMsg("Could not reach the server. Please check your connection.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
     const t = getLocalTodayISO();
@@ -117,6 +141,14 @@ export function DashboardClient() {
     if (monthKey) {
       fetchDashboard(monthKey);
     }
+  }, [monthKey, fetchDashboard]);
+
+  useEffect(() => {
+    const onRefresh = () => {
+      if (monthKey) fetchDashboard(monthKey, true);
+    };
+    window.addEventListener(REFRESH_EVENT, onRefresh);
+    return () => window.removeEventListener(REFRESH_EVENT, onRefresh);
   }, [monthKey, fetchDashboard]);
 
   // Keep category selection valid when categories load
@@ -168,6 +200,7 @@ export function DashboardClient() {
       }
 
       const loggedMonth = date.slice(0, 7);
+      invalidateAllCache();
       setTitle("");
       setAmount("");
       setNotes("");
@@ -179,7 +212,7 @@ export function DashboardClient() {
       if (loggedMonth !== monthKey) {
         setMonthKey(loggedMonth);
       } else {
-        await fetchDashboard(monthKey);
+        await fetchDashboard(monthKey, true);
       }
       setTimeout(() => setFormFeedback(null), 3500);
     } catch {
@@ -195,7 +228,8 @@ export function DashboardClient() {
     }
     const res = await fetch(`/api/transactions/${id}`, { method: "DELETE" });
     if (res.ok) {
-      await fetchDashboard(monthKey);
+      invalidateAllCache();
+      await fetchDashboard(monthKey, true);
     }
   }
 
@@ -216,8 +250,9 @@ export function DashboardClient() {
       }),
     });
     if (res.ok) {
+      invalidateAllCache();
       setEditingTx(null);
-      await fetchDashboard(monthKey);
+      await fetchDashboard(monthKey, true);
     }
   }
 
@@ -236,7 +271,8 @@ export function DashboardClient() {
         }),
       });
       if (res.ok) {
-        await fetchDashboard(monthKey);
+        invalidateAllCache();
+        await fetchDashboard(monthKey, true);
       }
     } finally {
       setPayingBillId(null);
@@ -660,14 +696,23 @@ export function DashboardClient() {
                   <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
                     Category
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => setCatModalOpen(true)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-700 dark:text-indigo-400"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    New Category
-                  </button>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setManageCatsOpen(true)}
+                      className="text-xs font-medium text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+                    >
+                      Manage
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCatModalOpen(true)}
+                      className="inline-flex items-center gap-0.5 text-xs font-semibold text-indigo-600 hover:text-indigo-700 dark:text-indigo-400"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      New
+                    </button>
+                  </div>
                 </div>
                 <select
                   value={category}
@@ -1100,6 +1145,7 @@ export function DashboardClient() {
         defaultKind={txType}
         onClose={() => setCatModalOpen(false)}
         onCreated={(newCat) => {
+          invalidateAllCache();
           setData((prev) =>
             prev
               ? { ...prev, categories: [...prev.categories, newCat] }
@@ -1107,6 +1153,15 @@ export function DashboardClient() {
           );
           setCategory(newCat.name);
         }}
+      />
+
+      {/* Manage (Edit / Delete) Categories Modal */}
+      <ManageCategoriesModal
+        open={manageCatsOpen}
+        categories={data?.categories ?? []}
+        onClose={() => setManageCatsOpen(false)}
+        onChanged={() => fetchDashboard(monthKey, true)}
+        onAddNew={() => setCatModalOpen(true)}
       />
 
       {/* Opening Balance & Savings Goal Modal */}
@@ -1117,7 +1172,10 @@ export function DashboardClient() {
         initialOpeningNote={data?.openingNote ?? ""}
         initialSavingsGoal={data?.savingsGoal ?? 0}
         onClose={() => setLedgerModalOpen(false)}
-        onSaved={() => fetchDashboard(monthKey)}
+        onSaved={() => {
+          invalidateAllCache();
+          fetchDashboard(monthKey, true);
+        }}
       />
     </div>
   );
