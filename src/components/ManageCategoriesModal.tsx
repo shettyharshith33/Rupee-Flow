@@ -7,14 +7,13 @@ import {
   CATEGORY_EMOJI_PRESETS,
   formatINR,
 } from "@/lib/format";
-import { invalidateAllCache } from "@/lib/client-cache";
+import { updateCategory, deleteCategory } from "@/lib/firestore-data";
 import type { CategoryItem } from "@/types/finance";
 
 interface Props {
   open: boolean;
   categories: CategoryItem[];
   onClose: () => void;
-  onChanged: () => void;
   onAddNew: () => void;
 }
 
@@ -22,7 +21,6 @@ export function ManageCategoriesModal({
   open,
   categories,
   onClose,
-  onChanged,
   onAddNew,
 }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -54,33 +52,28 @@ export function ManageCategoriesModal({
     }
     setBusyId(id);
     try {
-      const res = await fetch(`/api/categories/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      await updateCategory(
+        id,
+        {
           name: editName.trim(),
           icon: editIcon,
           color: editColor,
           kind: editKind,
           monthlyBudget: Math.max(0, Number(editBudget) || 0),
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setError(json.error || "Failed to update category");
-        return;
-      }
-      invalidateAllCache();
+        },
+        categories
+      );
       setEditingId(null);
-      onChanged();
-    } catch {
-      setError("Network error while updating category.");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to update category."
+      );
     } finally {
       setBusyId(null);
     }
   }
 
-  async function deleteCategory(cat: CategoryItem) {
+  async function handleDelete(cat: CategoryItem) {
     if (
       !confirm(
         `Delete "${cat.name}"? It will be removed from dropdowns. (Existing transactions keep their label.)`
@@ -91,19 +84,12 @@ export function ManageCategoriesModal({
     setError("");
     setBusyId(cat._id);
     try {
-      const res = await fetch(`/api/categories/${cat._id}`, {
-        method: "DELETE",
-      });
-      if (!res.ok) {
-        const json = await res.json().catch(() => ({}));
-        setError(json.error || "Failed to delete category");
-        return;
-      }
-      invalidateAllCache();
+      await deleteCategory(cat._id);
       if (editingId === cat._id) setEditingId(null);
-      onChanged();
-    } catch {
-      setError("Network error while deleting category.");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to delete category."
+      );
     } finally {
       setBusyId(null);
     }
@@ -112,7 +98,6 @@ export function ManageCategoriesModal({
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 sm:items-center sm:p-4 backdrop-blur-xs">
       <div className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-900">
-        {/* Header */}
         <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-4 dark:border-zinc-800">
           <div>
             <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
@@ -150,7 +135,6 @@ export function ManageCategoriesModal({
           </div>
         )}
 
-        {/* List */}
         <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
           {categories.map((cat) => {
             const isEditing = editingId === cat._id;
@@ -196,7 +180,6 @@ export function ManageCategoriesModal({
                       </div>
                     </div>
 
-                    {/* Emoji quick picker */}
                     <div className="flex flex-wrap gap-1">
                       {CATEGORY_EMOJI_PRESETS.map((em) => (
                         <button
@@ -214,7 +197,6 @@ export function ManageCategoriesModal({
                       ))}
                     </div>
 
-                    {/* Color quick picker */}
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap gap-1.5">
                         {CATEGORY_COLOR_PRESETS.map((c) => (
@@ -290,7 +272,7 @@ export function ManageCategoriesModal({
                       <button
                         type="button"
                         disabled={busyId === cat._id}
-                        onClick={() => deleteCategory(cat)}
+                        onClick={() => handleDelete(cat)}
                         aria-label={`Delete ${cat.name}`}
                         className="rounded-lg p-1.5 text-zinc-500 hover:bg-rose-100 hover:text-rose-600 dark:hover:bg-rose-500/20 dark:hover:text-rose-400"
                       >

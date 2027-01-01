@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { usePwaInstall } from "./PwaManager";
 import { usePrivacy } from "./PrivacyProvider";
-import { triggerAppRefresh } from "@/lib/client-cache";
+import { useFinanceStore } from "./FinanceStoreProvider";
 
 const NAV_ITEMS = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
@@ -30,6 +30,7 @@ export function Navbar() {
   const pathname = usePathname();
   const { resolvedTheme, setTheme } = useTheme();
   const { hideBalances, toggleHideBalances } = usePrivacy();
+  const { reconnect } = useFinanceStore();
   const { canInstall, isInstalled, triggerInstall } = usePwaInstall();
   const [mounted, setMounted] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -40,7 +41,7 @@ export function Navbar() {
 
   function handleMobileRefresh() {
     setRefreshing(true);
-    triggerAppRefresh();
+    reconnect();
     setTimeout(() => setRefreshing(false), 700);
   }
 

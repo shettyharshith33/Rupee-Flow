@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { X, Wallet } from "lucide-react";
 import { formatMonthLabel } from "@/lib/format";
+import { saveMonthlyLedger } from "@/lib/firestore-data";
 
 interface Props {
   open: boolean;
@@ -11,7 +12,6 @@ interface Props {
   initialOpeningNote: string;
   initialSavingsGoal: number;
   onClose: () => void;
-  onSaved: () => void;
 }
 
 export function OpeningBalanceModal({
@@ -21,7 +21,6 @@ export function OpeningBalanceModal({
   initialOpeningNote,
   initialSavingsGoal,
   onClose,
-  onSaved,
 }: Props) {
   const [openingBalance, setOpeningBalance] = useState(
     String(initialOpeningBalance || "")
@@ -48,20 +47,12 @@ export function OpeningBalanceModal({
     e.preventDefault();
     setSaving(true);
     try {
-      const res = await fetch("/api/ledger", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          monthKey,
-          openingBalance: Number(openingBalance) || 0,
-          openingNote: openingNote.trim(),
-          savingsGoal: Number(savingsGoal) || 0,
-        }),
+      await saveMonthlyLedger(monthKey, {
+        openingBalance: Number(openingBalance) || 0,
+        openingNote: openingNote.trim(),
+        savingsGoal: Number(savingsGoal) || 0,
       });
-      if (res.ok) {
-        onSaved();
-        onClose();
-      }
+      onClose();
     } finally {
       setSaving(false);
     }
@@ -89,7 +80,7 @@ export function OpeningBalanceModal({
         <form onSubmit={handleSave} className="space-y-4">
           <div>
             <label className="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">
-              Opening Balance (₹) — Salary, Carry-forward, etc.
+              Opening Balance (₹) — Liquid bank/wallet balance
             </label>
             <input
               type="number"
@@ -110,7 +101,7 @@ export function OpeningBalanceModal({
               type="text"
               value={openingNote}
               onChange={(e) => setOpeningNote(e.target.value)}
-              placeholder="e.g., Salary + freelance balance"
+              placeholder="e.g., Bank + Slice wallet balance"
               className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 outline-none focus:border-indigo-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
             />
           </div>
@@ -144,7 +135,7 @@ export function OpeningBalanceModal({
             <button
               type="submit"
               disabled={saving}
-              className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
+              className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
             >
               {saving ? "Saving..." : "Save Ledger"}
             </button>

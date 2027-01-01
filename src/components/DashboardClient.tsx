@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -22,7 +22,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  getCurrentMonthKey,
   getLocalTodayISO,
   getLocalYesterdayISO,
   shiftMonthKey,
@@ -31,32 +30,36 @@ import {
   formatINR,
   PAYMENT_METHODS,
 } from "@/lib/format";
-import type {
-  DashboardPayload,
-  TransactionItem,
-  CategoryItem,
-} from "@/types/finance";
+import {
+  createTransaction,
+  updateTransaction,
+  deleteTransaction,
+  payRecurringBill,
+} from "@/lib/firestore-data";
+import type { TransactionItem, CategoryItem } from "@/types/finance";
+import { useFinanceStore } from "./FinanceStoreProvider";
 import { SetupBanner } from "./SetupBanner";
 import { CategoryCreatorModal } from "./CategoryCreatorModal";
 import { ManageCategoriesModal } from "./ManageCategoriesModal";
 import { OpeningBalanceModal } from "./OpeningBalanceModal";
 import { usePrivacy } from "./PrivacyProvider";
-import {
-  getCached,
-  setCached,
-  invalidateAllCache,
-  REFRESH_EVENT,
-} from "@/lib/client-cache";
 
 export function DashboardClient() {
   const { maskAmount } = usePrivacy();
+  const {
+    configured,
+    loading,
+    error: storeError,
+    categories,
+    transactions: allTransactions,
+    ledgers,
+    recurringBills,
+    reconnect,
+  } = useFinanceStore();
+
   const [monthKey, setMonthKey] = useState<string>("");
   const [todayISO, setTodayISO] = useState<string>("");
   const [yesterdayISO, setYesterdayISO] = useState<string>("");
-  const [data, setData] = useState<DashboardPayload | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [needsSetup, setNeedsSetup] = useState(false);
-  const [errorMsg, setErrorMsg] = useState("");
 
   // Quick-log transaction form state (auto-fetches today's local date on mount!)
   const [txType, setTxType] = useState<"debit" | "credit">("debit");
@@ -87,50 +90,6 @@ export function DashboardClient() {
   // Recurring quick-pay state
   const [payingBillId, setPayingBillId] = useState<string | null>(null);
 
-  const fetchDashboard = useCallback(
-    async (targetMonth: string, force = false) => {
-      const cacheKey = `dashboard:${targetMonth}`;
-      if (!force) {
-        const cached = getCached<DashboardPayload>(cacheKey);
-        if (cached) {
-          setNeedsSetup(false);
-          setErrorMsg("");
-          setData(cached);
-          setLoading(false);
-          return;
-        }
-      }
-
-      setLoading(true);
-      setErrorMsg("");
-      try {
-        const today = getLocalTodayISO();
-        const res = await fetch(
-          `/api/dashboard?month=${encodeURIComponent(targetMonth)}&today=${encodeURIComponent(today)}`,
-          { cache: "no-store" }
-        );
-        const json = await res.json();
-        if (res.status === 503 && json.error === "MONGODB_NOT_CONFIGURED") {
-          setNeedsSetup(true);
-          setData(null);
-          return;
-        }
-        if (!res.ok) {
-          setErrorMsg(json.message || json.error || "Failed to load dashboard");
-          return;
-        }
-        setNeedsSetup(false);
-        setCached(cacheKey, json);
-        setData(json);
-      } catch {
-        setErrorMsg("Could not reach the server. Please check your connection.");
-      } finally {
-        setLoading(false);
-      }
-    },
-    []
-  );
-
   useEffect(() => {
     const t = getLocalTodayISO();
     setTodayISO(t);
@@ -139,32 +98,97 @@ export function DashboardClient() {
     setMonthKey(t.slice(0, 7));
   }, []);
 
-  useEffect(() => {
-    if (monthKey) {
-      fetchDashboard(monthKey);
-    }
-  }, [monthKey, fetchDashboard]);
-
-  useEffect(() => {
-    const onRefresh = () => {
-      if (monthKey) fetchDashboard(monthKey, true);
-    };
-    window.addEventListener(REFRESH_EVENT, onRefresh);
-    return () => window.removeEventListener(REFRESH_EVENT, onRefresh);
-  }, [monthKey, fetchDashboard]);
-
   // Keep category selection valid when categories load
   useEffect(() => {
-    if (data?.categories.length && !data.categories.some((c) => c.name === category)) {
-      setCategory(data.categories[0].name);
+    if (categories.length && !categories.some((c) => c.name === category)) {
+      setCategory(categories[0].name);
     }
-  }, [data?.categories, category]);
+  }, [categories, category]);
 
   const categoryMap = useMemo(() => {
     const map = new Map<string, CategoryItem>();
-    data?.categories.forEach((c) => map.set(c.name, c));
+    categories.forEach((c) => map.set(c.name, c));
     return map;
-  }, [data?.categories]);
+  }, [categories]);
+
+  // Compute all real-time KPIs & month data in <1ms from live Firestore snapshots
+  const computed = useMemo(() => {
+    const monthTransactions = monthKey
+      ? allTransactions.filter((t) => t.monthKey === monthKey)
+      : [];
+
+    let monthCredits = 0;
+    let monthDebits = 0;
+    let todaySpent = 0;
+    let todayCredits = 0;
+
+    for (const tx of monthTransactions) {
+      if (tx.type === "credit") {
+        monthCredits += tx.amount;
+        if (tx.date === todayISO) todayCredits += tx.amount;
+      } else {
+        monthDebits += tx.amount;
+        if (tx.date === todayISO) todaySpent += tx.amount;
+      }
+    }
+
+    const monthLedger = monthKey ? ledgers[monthKey] : undefined;
+    const openingBalance = monthLedger?.openingBalance ?? 0;
+    const openingNote = monthLedger?.openingNote ?? "";
+    const savingsGoal = monthLedger?.savingsGoal ?? 0;
+    const monthBalance = openingBalance + monthCredits - monthDebits;
+
+    const totalOpeningBalances = Object.values(ledgers).reduce(
+      (sum, l) => sum + (l.openingBalance || 0),
+      0
+    );
+    let allCredits = 0;
+    let allDebits = 0;
+    for (const tx of allTransactions) {
+      if (tx.type === "credit") allCredits += tx.amount;
+      else allDebits += tx.amount;
+    }
+    const totalBalance = totalOpeningBalances + allCredits - allDebits;
+
+    let dailyBurnRate = 0;
+    if (monthKey && /^\d{4}-\d{2}$/.test(monthKey)) {
+      const [yNum, mNum] = monthKey.split("-").map(Number);
+      const daysInMonth = new Date(yNum, mNum, 0).getDate();
+      const isCurrentMonth = todayISO && monthKey === todayISO.slice(0, 7);
+      const elapsedDays = isCurrentMonth
+        ? Math.max(1, Number(todayISO.slice(8, 10)))
+        : daysInMonth;
+      dailyBurnRate = monthDebits / elapsedDays;
+    }
+
+    const totalInflow = openingBalance + monthCredits;
+    const savingsRate =
+      totalInflow > 0
+        ? Math.round(((totalInflow - monthDebits) / totalInflow) * 100)
+        : 0;
+
+    const upcomingBills = monthKey
+      ? recurringBills.filter(
+          (b) => b.isActive && !b.paidMonths?.includes(monthKey)
+        )
+      : [];
+
+    return {
+      monthTransactions,
+      openingBalance,
+      openingNote,
+      savingsGoal,
+      monthCredits,
+      monthDebits,
+      monthBalance,
+      totalBalance,
+      todaySpent,
+      todayCredits,
+      dailyBurnRate,
+      savingsRate,
+      upcomingBills,
+    };
+  }, [monthKey, todayISO, allTransactions, ledgers, recurringBills]);
 
   async function handleLogTransaction(e: React.FormEvent) {
     e.preventDefault();
@@ -176,33 +200,26 @@ export function DashboardClient() {
     }
     const amt = Number(amount);
     if (!Number.isFinite(amt) || amt <= 0) {
-      setFormFeedback({ kind: "err", text: "Enter a valid amount (₹1 or more)." });
+      setFormFeedback({
+        kind: "err",
+        text: "Enter a valid amount (₹1 or more).",
+      });
       return;
     }
 
     setSubmitting(true);
     try {
-      const res = await fetch("/api/transactions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: title.trim(),
-          amount: amt,
-          type: txType,
-          category,
-          date,
-          paymentMethod,
-          notes: notes.trim(),
-        }),
+      await createTransaction({
+        title: title.trim(),
+        amount: amt,
+        type: txType,
+        category,
+        date,
+        paymentMethod,
+        notes: notes.trim(),
       });
-      const json = await res.json();
-      if (!res.ok) {
-        setFormFeedback({ kind: "err", text: json.error || "Failed to save" });
-        return;
-      }
 
       const loggedMonth = date.slice(0, 7);
-      invalidateAllCache();
       setTitle("");
       setAmount("");
       setNotes("");
@@ -213,76 +230,55 @@ export function DashboardClient() {
 
       if (loggedMonth !== monthKey) {
         setMonthKey(loggedMonth);
-      } else {
-        await fetchDashboard(monthKey, true);
       }
-      setTimeout(() => setFormFeedback(null), 3500);
-    } catch {
-      setFormFeedback({ kind: "err", text: "Network error while saving." });
+      setTimeout(() => setFormFeedback(null), 3000);
+    } catch (err) {
+      setFormFeedback({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Failed to save transaction.",
+      });
     } finally {
       setSubmitting(false);
     }
   }
 
   async function handleDeleteTx(id: string) {
-    if (!confirm("Delete this transaction? Balances will recalculate immediately.")) {
+    if (!confirm("Delete this transaction? Balances update immediately.")) {
       return;
     }
-    const res = await fetch(`/api/transactions/${id}`, { method: "DELETE" });
-    if (res.ok) {
-      invalidateAllCache();
-      await fetchDashboard(monthKey, true);
-    }
+    await deleteTransaction(id);
   }
 
   async function handleSaveEdit(e: React.FormEvent) {
     e.preventDefault();
     if (!editingTx) return;
-    const res = await fetch(`/api/transactions/${editingTx._id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: editingTx.title,
-        amount: Number(editingTx.amount),
-        type: editingTx.type,
-        category: editingTx.category,
-        date: editingTx.date,
-        paymentMethod: editingTx.paymentMethod,
-        notes: editingTx.notes || "",
-      }),
+    await updateTransaction(editingTx._id, {
+      title: editingTx.title,
+      amount: Number(editingTx.amount),
+      type: editingTx.type,
+      category: editingTx.category,
+      date: editingTx.date,
+      paymentMethod: editingTx.paymentMethod,
+      notes: editingTx.notes || "",
     });
-    if (res.ok) {
-      invalidateAllCache();
-      setEditingTx(null);
-      await fetchDashboard(monthKey, true);
-    }
+    setEditingTx(null);
   }
 
   async function handleQuickPayBill(billId: string) {
+    const bill = recurringBills.find((b) => b._id === billId);
+    if (!bill || !monthKey) return;
     setPayingBillId(billId);
     try {
-      const res = await fetch(`/api/recurring/${billId}/pay`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          date:
-            monthKey === getCurrentMonthKey()
-              ? getLocalTodayISO()
-              : `${monthKey}-01`,
-          monthKey,
-        }),
-      });
-      if (res.ok) {
-        invalidateAllCache();
-        await fetchDashboard(monthKey, true);
-      }
+      const currentMonth = todayISO ? todayISO.slice(0, 7) : "";
+      const payDate = monthKey === currentMonth ? todayISO : `${monthKey}-01`;
+      await payRecurringBill(bill, payDate, monthKey);
     } finally {
       setPayingBillId(null);
     }
   }
 
   function handleExportCSV() {
-    if (!data?.transactions.length) return;
+    if (!computed.monthTransactions.length) return;
     const headers = [
       "Date",
       "Event Name",
@@ -292,7 +288,7 @@ export function DashboardClient() {
       "Payment Method",
       "Notes",
     ];
-    const rows = data.transactions.map((t) => [
+    const rows = computed.monthTransactions.map((t) => [
       t.date,
       `"${(t.title || "").replace(/"/g, '""')}"`,
       t.type,
@@ -312,9 +308,8 @@ export function DashboardClient() {
   }
 
   const filteredTransactions = useMemo(() => {
-    if (!data) return [];
     const q = searchQuery.trim().toLowerCase();
-    return data.transactions.filter((tx) => {
+    return computed.monthTransactions.filter((tx) => {
       if (filterType !== "all" && tx.type !== filterType) return false;
       if (filterCategory !== "all" && tx.category !== filterCategory) return false;
       if (filterMethod !== "all" && tx.paymentMethod !== filterMethod) return false;
@@ -328,7 +323,7 @@ export function DashboardClient() {
       }
       return true;
     });
-  }, [data, searchQuery, filterType, filterCategory, filterMethod]);
+  }, [computed.monthTransactions, searchQuery, filterType, filterCategory, filterMethod]);
 
   const groupedByDate = useMemo(() => {
     const groups = new Map<
@@ -350,18 +345,21 @@ export function DashboardClient() {
     return Array.from(groups.values());
   }, [filteredTransactions]);
 
-  if (needsSetup) {
+  if (!configured) {
     return (
       <div className="px-4 py-6">
-        <SetupBanner onRetry={() => fetchDashboard(monthKey)} />
+        <SetupBanner onRetry={reconnect} />
       </div>
     );
   }
 
   const currentMonthKey = todayISO ? todayISO.slice(0, 7) : "";
   const savingsProgress =
-    data && data.savingsGoal > 0
-      ? Math.min(100, Math.max(0, Math.round((data.monthBalance / data.savingsGoal) * 100)))
+    computed.savingsGoal > 0
+      ? Math.min(
+          100,
+          Math.max(0, Math.round((computed.monthBalance / computed.savingsGoal) * 100))
+        )
       : 0;
 
   return (
@@ -373,7 +371,7 @@ export function DashboardClient() {
             Daily Expense Ledger
           </h1>
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            Track every single rupee — auto-synced in real time with MongoDB Atlas.
+            Track every single rupee — instant offline-first sync via Cloud Firestore.
           </p>
         </div>
 
@@ -421,9 +419,9 @@ export function DashboardClient() {
         </div>
       </div>
 
-      {errorMsg && (
+      {storeError && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/30 dark:text-rose-300">
-          {errorMsg}
+          {storeError}
         </div>
       )}
 
@@ -445,15 +443,20 @@ export function DashboardClient() {
           </div>
           <p
             className={`mt-1.5 sm:mt-2 text-lg sm:text-2xl font-bold tracking-tight tabular-nums ${
-              (data?.monthBalance ?? 0) < 0
+              computed.monthBalance < 0
                 ? "text-rose-600 dark:text-rose-400"
                 : "text-zinc-900 dark:text-zinc-50"
             }`}
           >
-            {loading && !data ? "—" : maskAmount(formatINR(data?.monthBalance ?? 0))}
+            {loading && !allTransactions.length && !Object.keys(ledgers).length
+              ? "—"
+              : maskAmount(formatINR(computed.monthBalance))}
           </p>
           <p className="mt-1 truncate text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400">
-            Open: <span className="font-medium text-zinc-700 dark:text-zinc-300">{maskAmount(formatINR(data?.openingBalance ?? 0))}</span>
+            Open:{" "}
+            <span className="font-medium text-zinc-700 dark:text-zinc-300">
+              {maskAmount(formatINR(computed.openingBalance))}
+            </span>
           </p>
         </div>
 
@@ -466,7 +469,9 @@ export function DashboardClient() {
             <Sparkles className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-indigo-200" />
           </div>
           <p className="mt-1.5 sm:mt-2 text-lg sm:text-2xl font-bold tracking-tight tabular-nums">
-            {loading && !data ? "—" : maskAmount(formatINR(data?.totalBalance ?? 0))}
+            {loading && !allTransactions.length && !Object.keys(ledgers).length
+              ? "—"
+              : maskAmount(formatINR(computed.totalBalance))}
           </p>
           <p className="mt-1 truncate text-[11px] sm:text-xs text-indigo-100/90">
             All-time · Live
@@ -484,10 +489,15 @@ export function DashboardClient() {
             </span>
           </div>
           <p className="mt-1.5 sm:mt-2 text-lg sm:text-2xl font-bold tracking-tight text-rose-600 dark:text-rose-400 tabular-nums">
-            {loading && !data ? "—" : maskAmount(formatINR(data?.monthDebits ?? 0))}
+            {loading && !allTransactions.length
+              ? "—"
+              : maskAmount(formatINR(computed.monthDebits))}
           </p>
           <p className="mt-1 truncate text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400">
-            Today: <span className="font-medium text-zinc-700 dark:text-zinc-300">{maskAmount(formatINR(data?.todaySpent ?? 0))}</span>
+            Today:{" "}
+            <span className="font-medium text-zinc-700 dark:text-zinc-300">
+              {maskAmount(formatINR(computed.todaySpent))}
+            </span>
           </p>
         </div>
 
@@ -502,24 +512,29 @@ export function DashboardClient() {
             </span>
           </div>
           <p className="mt-1.5 sm:mt-2 text-lg sm:text-2xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400 tabular-nums">
-            {loading && !data ? "—" : maskAmount(formatINR(data?.monthCredits ?? 0))}
+            {loading && !allTransactions.length
+              ? "—"
+              : maskAmount(formatINR(computed.monthCredits))}
           </p>
           <p className="mt-1 truncate text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400">
-            Saved: <span className="font-semibold text-emerald-600 dark:text-emerald-400">{data?.savingsRate ?? 0}%</span>
+            Saved:{" "}
+            <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+              {computed.savingsRate}%
+            </span>
           </p>
         </div>
       </div>
 
-      {/* Savings Goal Progress Bar (Creative 2027 Feature) */}
-      {data && data.savingsGoal > 0 && (
+      {/* Savings Goal Progress Bar */}
+      {computed.savingsGoal > 0 && (
         <div className="rounded-2xl border border-zinc-200 bg-white px-5 py-4 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span className="font-medium text-zinc-800 dark:text-zinc-200">
               🎯 {formatMonthLabel(monthKey)} Savings Target:{" "}
-              <strong>{maskAmount(formatINR(data.savingsGoal))}</strong>
+              <strong>{maskAmount(formatINR(computed.savingsGoal))}</strong>
             </span>
             <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
-              {maskAmount(formatINR(data.monthBalance))} saved ({savingsProgress}%)
+              {maskAmount(formatINR(computed.monthBalance))} saved ({savingsProgress}%)
             </span>
           </div>
           <div className="mt-2.5 h-2.5 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
@@ -536,16 +551,17 @@ export function DashboardClient() {
       )}
 
       {/* Upcoming Recurring Bills Strip */}
-      {data && data.upcomingBills.length > 0 && (
+      {computed.upcomingBills.length > 0 && (
         <div className="rounded-2xl border border-amber-200/80 bg-amber-50/60 p-4 dark:border-amber-500/20 dark:bg-amber-950/20">
           <div className="mb-2.5 flex items-center justify-between">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-300">
               <Clock className="h-4 w-4" />
-              Pending Recurring Bills for {formatMonthLabel(monthKey)} ({data.upcomingBills.length})
+              Pending Recurring Bills for {formatMonthLabel(monthKey)} (
+              {computed.upcomingBills.length})
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            {data.upcomingBills.map((bill) => (
+            {computed.upcomingBills.map((bill) => (
               <div
                 key={bill._id}
                 className="flex items-center gap-3 rounded-xl border border-amber-200 bg-white px-3.5 py-2 text-sm shadow-2xs dark:border-zinc-800 dark:bg-zinc-900"
@@ -573,7 +589,7 @@ export function DashboardClient() {
         </div>
       )}
 
-      {/* Main 2-Column Workspace: Left = Quick Log Form, Right = Transactions Ledger */}
+      {/* Main 2-Column Workspace */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Quick Log Transaction Card */}
         <section id="log-form" className="scroll-mt-20 lg:col-span-5 xl:col-span-4">
@@ -649,18 +665,16 @@ export function DashboardClient() {
                   <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400">
                     Date
                   </label>
-                  <div className="relative">
-                    <input
-                      type="date"
-                      value={date}
-                      onChange={(e) => setDate(e.target.value)}
-                      className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm text-zinc-900 outline-none focus:border-indigo-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-                    />
-                  </div>
+                  <input
+                    type="date"
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm text-zinc-900 outline-none focus:border-indigo-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                  />
                 </div>
               </div>
 
-              {/* Quick Date Shortcuts (Today / Yesterday / Past Date hint) */}
+              {/* Quick Date Shortcuts */}
               <div className="flex items-center gap-1.5 text-[11px]">
                 <Calendar className="h-3.5 w-3.5 text-zinc-400" />
                 <button
@@ -685,14 +699,14 @@ export function DashboardClient() {
                 >
                   Yesterday
                 </button>
-                {date !== todayISO && date !== yesterdayISO && (
+                {date && date !== todayISO && date !== yesterdayISO && (
                   <span className="text-amber-600 dark:text-amber-400">
                     Past/custom date
                   </span>
                 )}
               </div>
 
-              {/* Category Selector + Add New Category */}
+              {/* Category Selector + Manage + New */}
               <div>
                 <div className="mb-1 flex items-center justify-between">
                   <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
@@ -727,7 +741,7 @@ export function DashboardClient() {
                   }}
                   className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                 >
-                  {(data?.categories ?? []).map((cat) => (
+                  {categories.map((cat) => (
                     <option key={cat._id} value={cat.name}>
                       {cat.icon} {cat.name}
                     </option>
@@ -788,7 +802,7 @@ export function DashboardClient() {
               <button
                 type="submit"
                 disabled={submitting}
-                className={`w-full rounded-xl py-2.5 text-sm font-semibold text-white shadow-sm transition-colors disabled:opacity-50 ${
+                className={`w-full rounded-xl py-2.5 text-sm font-semibold text-white shadow-sm transition-all active:scale-[0.99] disabled:opacity-50 ${
                   txType === "debit"
                     ? "bg-rose-600 hover:bg-rose-700"
                     : "bg-emerald-600 hover:bg-emerald-700"
@@ -844,7 +858,7 @@ export function DashboardClient() {
                   className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 text-xs font-medium text-zinc-700 outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
                 >
                   <option value="all">All Categories</option>
-                  {(data?.categories ?? []).map((c) => (
+                  {categories.map((c) => (
                     <option key={c._id} value={c.name}>
                       {c.icon} {c.name}
                     </option>
@@ -867,7 +881,7 @@ export function DashboardClient() {
                 <button
                   type="button"
                   onClick={handleExportCSV}
-                  disabled={!data?.transactions.length}
+                  disabled={!computed.monthTransactions.length}
                   title="Export month to CSV"
                   className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-800"
                 >
@@ -879,7 +893,7 @@ export function DashboardClient() {
           </div>
 
           {/* Grouped Daily Transactions List */}
-          {loading && !data ? (
+          {loading && !allTransactions.length ? (
             <div className="space-y-3">
               {[1, 2, 3].map((i) => (
                 <div
@@ -1078,7 +1092,7 @@ export function DashboardClient() {
                   onChange={(e) =>
                     setEditingTx({ ...editingTx, date: e.target.value })
                   }
-                  className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
+                  className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -1089,7 +1103,7 @@ export function DashboardClient() {
                   }
                   className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
                 >
-                  {(data?.categories ?? []).map((c) => (
+                  {categories.map((c) => (
                     <option key={c._id} value={c.name}>
                       {c.icon} {c.name}
                     </option>
@@ -1147,12 +1161,6 @@ export function DashboardClient() {
         defaultKind={txType}
         onClose={() => setCatModalOpen(false)}
         onCreated={(newCat) => {
-          invalidateAllCache();
-          setData((prev) =>
-            prev
-              ? { ...prev, categories: [...prev.categories, newCat] }
-              : prev
-          );
           setCategory(newCat.name);
         }}
       />
@@ -1160,9 +1168,8 @@ export function DashboardClient() {
       {/* Manage (Edit / Delete) Categories Modal */}
       <ManageCategoriesModal
         open={manageCatsOpen}
-        categories={data?.categories ?? []}
+        categories={categories}
         onClose={() => setManageCatsOpen(false)}
-        onChanged={() => fetchDashboard(monthKey, true)}
         onAddNew={() => setCatModalOpen(true)}
       />
 
@@ -1170,14 +1177,10 @@ export function DashboardClient() {
       <OpeningBalanceModal
         open={ledgerModalOpen}
         monthKey={monthKey}
-        initialOpeningBalance={data?.openingBalance ?? 0}
-        initialOpeningNote={data?.openingNote ?? ""}
-        initialSavingsGoal={data?.savingsGoal ?? 0}
+        initialOpeningBalance={computed.openingBalance}
+        initialOpeningNote={computed.openingNote}
+        initialSavingsGoal={computed.savingsGoal}
         onClose={() => setLedgerModalOpen(false)}
-        onSaved={() => {
-          invalidateAllCache();
-          fetchDashboard(monthKey, true);
-        }}
       />
     </div>
   );

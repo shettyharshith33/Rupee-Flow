@@ -11,35 +11,29 @@ export function SetupBanner({ onRetry }: { onRetry?: () => void }) {
         </div>
         <div className="space-y-3">
           <h2 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
-            Connect MongoDB Atlas to start tracking
+            Connect Firebase Cloud Firestore to start tracking
           </h2>
           <p className="text-sm text-zinc-700 dark:text-zinc-300">
-            Your <code className="rounded bg-black/5 px-1.5 py-0.5 font-mono text-xs dark:bg-white/10">MONGODB_URI</code>{" "}
-            environment variable isn&apos;t set yet. Follow these quick steps:
+            Your Firebase environment variables (<code className="rounded bg-black/5 px-1.5 py-0.5 font-mono text-xs dark:bg-white/10">NEXT_PUBLIC_FIREBASE_*</code>) aren&apos;t set yet. Follow these quick steps:
           </p>
           <ol className="list-decimal space-y-1.5 pl-5 text-sm text-zinc-700 dark:text-zinc-300">
             <li>
-              Create a free <strong>M0 Sandbox</strong> cluster on{" "}
+              Create a free project on{" "}
               <a
-                href="https://www.mongodb.com/cloud/atlas/register"
+                href="https://console.firebase.google.com/"
                 target="_blank"
                 rel="noreferrer"
                 className="font-medium text-indigo-600 underline dark:text-indigo-400"
               >
-                MongoDB Atlas
-              </a>
-              .
+                Firebase Console
+              </a>{" "}
+              and enable <strong>Firestore Database</strong> (e.g., <code className="font-mono text-xs">asia-south1</code>).
             </li>
             <li>
-              Create a database user, allow your IP in <strong>Network Access</strong>, and copy the{" "}
-              <strong>Drivers (Node.js)</strong> connection string.
+              Register a <strong>Web App</strong> in Project Settings and copy your Firebase config values.
             </li>
             <li>
-              Create a <code className="rounded bg-black/5 px-1.5 py-0.5 font-mono text-xs dark:bg-white/10">.env.local</code>{" "}
-              file in the project root with:
-              <pre className="mt-1.5 overflow-x-auto rounded-lg bg-zinc-900 p-2.5 font-mono text-xs text-emerald-300">
-                MONGODB_URI=mongodb+srv://username:password@cluster0.xxxxx.mongodb.net/rupeeflow2027?retryWrites=true&w=majority
-              </pre>
+              Add them to <code className="rounded bg-black/5 px-1.5 py-0.5 font-mono text-xs dark:bg-white/10">.env.local</code> (or Vercel Environment Variables) — see <code className="font-mono text-xs">.env.example</code>.
             </li>
             <li>Restart <code className="rounded bg-black/5 px-1.5 py-0.5 font-mono text-xs dark:bg-white/10">npm run dev</code> and click Retry below.</li>
           </ol>

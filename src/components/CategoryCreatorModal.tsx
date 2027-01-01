@@ -6,6 +6,8 @@ import {
   CATEGORY_COLOR_PRESETS,
   CATEGORY_EMOJI_PRESETS,
 } from "@/lib/format";
+import { createCategory } from "@/lib/firestore-data";
+import { useFinanceStore } from "./FinanceStoreProvider";
 import type { CategoryItem } from "@/types/finance";
 
 interface Props {
@@ -21,6 +23,7 @@ export function CategoryCreatorModal({
   onClose,
   onCreated,
 }: Props) {
+  const { categories } = useFinanceStore();
   const [name, setName] = useState("");
   const [icon, setIcon] = useState<string>("🏷️");
   const [color, setColor] = useState<string>("#6366f1");
@@ -41,28 +44,24 @@ export function CategoryCreatorModal({
 
     setSaving(true);
     try {
-      const res = await fetch("/api/categories", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const created = await createCategory(
+        {
           name: name.trim(),
           icon,
           color,
           kind,
           monthlyBudget: Number(monthlyBudget) || 0,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Failed to create category");
-        return;
-      }
-      onCreated(data.category);
+        },
+        categories
+      );
+      onCreated(created);
       setName("");
       setMonthlyBudget("");
       onClose();
-    } catch {
-      setError("Network error while creating category.");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to create category."
+      );
     } finally {
       setSaving(false);
     }

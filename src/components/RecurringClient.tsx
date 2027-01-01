@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import {
   Plus,
   Repeat,
@@ -19,22 +19,27 @@ import {
   formatINR,
   PAYMENT_METHODS,
 } from "@/lib/format";
-import type { CategoryItem, RecurringBillItem } from "@/types/finance";
+import {
+  createRecurringBill,
+  payRecurringBill,
+  toggleRecurringBillActive,
+  deleteRecurringBill,
+} from "@/lib/firestore-data";
+import type { RecurringBillItem } from "@/types/finance";
+import { useFinanceStore } from "./FinanceStoreProvider";
 import { SetupBanner } from "./SetupBanner";
 import { CategoryCreatorModal } from "./CategoryCreatorModal";
-import {
-  getCached,
-  setCached,
-  invalidateAllCache,
-  REFRESH_EVENT,
-} from "@/lib/client-cache";
 
 export function RecurringClient() {
+  const {
+    configured,
+    loading,
+    recurringBills: bills,
+    categories,
+    reconnect,
+  } = useFinanceStore();
+
   const [monthKey, setMonthKey] = useState<string>("");
-  const [bills, setBills] = useState<RecurringBillItem[]>([]);
-  const [categories, setCategories] = useState<CategoryItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [needsSetup, setNeedsSetup] = useState(false);
 
   // New bill form
   const [title, setTitle] = useState("");
@@ -48,130 +53,58 @@ export function RecurringClient() {
   const [payingId, setPayingId] = useState<string | null>(null);
   const [catModalOpen, setCatModalOpen] = useState(false);
 
-  const fetchBills = useCallback(async (force = false) => {
-    const cacheKey = "recurring:all";
-    if (!force) {
-      const cached = getCached<{
-        bills: RecurringBillItem[];
-        categories: CategoryItem[];
-      }>(cacheKey);
-      if (cached) {
-        setNeedsSetup(false);
-        setBills(cached.bills || []);
-        setCategories(cached.categories || []);
-        setLoading(false);
-        return;
-      }
-    }
-
-    setLoading(true);
-    try {
-      const res = await fetch("/api/recurring", { cache: "no-store" });
-      const json = await res.json();
-      if (res.status === 503 && json.error === "MONGODB_NOT_CONFIGURED") {
-        setNeedsSetup(true);
-        return;
-      }
-      if (res.ok) {
-        setNeedsSetup(false);
-        setCached(cacheKey, json);
-        setBills(json.bills || []);
-        setCategories(json.categories || []);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
     setMonthKey(getCurrentMonthKey());
-    fetchBills();
-  }, [fetchBills]);
-
-  useEffect(() => {
-    const onRefresh = () => fetchBills(true);
-    window.addEventListener(REFRESH_EVENT, onRefresh);
-    return () => window.removeEventListener(REFRESH_EVENT, onRefresh);
-  }, [fetchBills]);
+  }, []);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     if (!title.trim() || Number(amount) <= 0) return;
     setSaving(true);
     try {
-      const res = await fetch("/api/recurring", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: title.trim(),
-          amount: Number(amount),
-          type,
-          category,
-          paymentMethod,
-          dueDay: Number(dueDay) || 1,
-          notes: notes.trim(),
-        }),
+      await createRecurringBill({
+        title: title.trim(),
+        amount: Number(amount),
+        type,
+        category,
+        paymentMethod,
+        dueDay: Number(dueDay) || 1,
+        notes: notes.trim(),
       });
-      if (res.ok) {
-        invalidateAllCache();
-        setTitle("");
-        setAmount("");
-        setNotes("");
-        await fetchBills(true);
-      }
+      setTitle("");
+      setAmount("");
+      setNotes("");
     } finally {
       setSaving(false);
     }
   }
 
-  async function handlePay(billId: string) {
-    setPayingId(billId);
+  async function handlePay(bill: RecurringBillItem) {
+    if (!monthKey) return;
+    setPayingId(bill._id);
     try {
-      const res = await fetch(`/api/recurring/${billId}/pay`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          date:
-            monthKey === getCurrentMonthKey()
-              ? getLocalTodayISO()
-              : `${monthKey}-01`,
-          monthKey,
-        }),
-      });
-      if (res.ok) {
-        invalidateAllCache();
-        await fetchBills(true);
-      }
+      const today = getLocalTodayISO();
+      const payDate =
+        monthKey === today.slice(0, 7) ? today : `${monthKey}-01`;
+      await payRecurringBill(bill, payDate, monthKey);
     } finally {
       setPayingId(null);
     }
   }
 
   async function handleToggleActive(bill: RecurringBillItem) {
-    const res = await fetch(`/api/recurring/${bill._id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isActive: !bill.isActive }),
-    });
-    if (res.ok) {
-      invalidateAllCache();
-      await fetchBills(true);
-    }
+    await toggleRecurringBillActive(bill._id, !bill.isActive);
   }
 
   async function handleDelete(id: string) {
     if (!confirm("Delete this recurring bill template?")) return;
-    const res = await fetch(`/api/recurring/${id}`, { method: "DELETE" });
-    if (res.ok) {
-      invalidateAllCache();
-      await fetchBills(true);
-    }
+    await deleteRecurringBill(id);
   }
 
-  if (needsSetup) {
+  if (!configured) {
     return (
       <div className="px-4 py-6">
-        <SetupBanner onRetry={fetchBills} />
+        <SetupBanner onRetry={reconnect} />
       </div>
     );
   }
@@ -367,7 +300,7 @@ export function RecurringClient() {
             </span>
           </div>
 
-          {loading ? (
+          {loading && !bills.length ? (
             <div className="h-40 animate-pulse rounded-2xl bg-white dark:bg-zinc-900" />
           ) : bills.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-zinc-300 bg-white p-12 text-center dark:border-zinc-800 dark:bg-zinc-900/50">
@@ -428,7 +361,7 @@ export function RecurringClient() {
                         <button
                           type="button"
                           disabled={payingId === bill._id}
-                          onClick={() => handlePay(bill._id)}
+                          onClick={() => handlePay(bill)}
                           className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" />
@@ -471,8 +404,6 @@ export function RecurringClient() {
         defaultKind={type}
         onClose={() => setCatModalOpen(false)}
         onCreated={(newCat) => {
-          invalidateAllCache();
-          setCategories((prev) => [...prev, newCat]);
           setCategory(newCat.name);
         }}
       />

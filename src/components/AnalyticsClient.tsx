@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -34,192 +34,242 @@ import {
   formatMonthLabel,
   formatINR,
 } from "@/lib/format";
+import { updateCategory } from "@/lib/firestore-data";
+import { useFinanceStore } from "./FinanceStoreProvider";
 import { SetupBanner } from "./SetupBanner";
 import { usePrivacy } from "./PrivacyProvider";
-import {
-  getCached,
-  setCached,
-  invalidateAllCache,
-  REFRESH_EVENT,
-} from "@/lib/client-cache";
 
-interface AnalyticsPayload {
-  monthKey: string;
-  year: string;
-  summary: {
-    openingBalance: number;
-    savingsGoal: number;
-    totalDebits: number;
-    totalCredits: number;
-    netBalance: number;
-    transactionCount: number;
-    avgDailySpend: number;
-    investmentTotal: number;
-    investmentPercent: number;
-    highestSpendCategory: {
-      name: string;
-      icon: string;
-      color: string;
-      total: number;
-      percent: number;
-    } | null;
-    highestSpendDay: {
-      day: number;
-      date: string;
-      debit: number;
-    } | null;
-    weekdayVsWeekend: {
-      weekdayTotal: number;
-      weekendTotal: number;
-      weekdayAvg: number;
-      weekendAvg: number;
-    };
-  };
-  categoryBreakdown: Array<{
-    _id: string;
-    name: string;
-    icon: string;
-    color: string;
-    total: number;
-    count: number;
-    percent: number;
-    monthlyBudget: number;
-  }>;
-  creditBreakdown: Array<{
-    name: string;
-    icon: string;
-    color: string;
-    total: number;
-    count: number;
-    percent: number;
-  }>;
-  paymentMethodBreakdown: Array<{
-    method: string;
-    total: number;
-    count: number;
-    percent: number;
-  }>;
-  dailyTrend: Array<{
-    day: number;
-    date: string;
-    debit: number;
-    credit: number;
-  }>;
-  monthlyOverview: Array<{
-    monthKey: string;
-    label: string;
-    openingBalance: number;
-    credits: number;
-    debits: number;
-    netBalance: number;
-  }>;
-  topExpenses: Array<{
-    _id: string;
-    title: string;
-    amount: number;
-    category: string;
-    date: string;
-    paymentMethod: string;
-    icon: string;
-    color: string;
-  }>;
-  budgets: Array<{
-    _id: string;
-    name: string;
-    icon: string;
-    color: string;
-    monthlyBudget: number;
-    spent: number;
-  }>;
-}
+const MONTH_NAMES = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
 
 export function AnalyticsClient() {
   const { maskAmount } = usePrivacy();
-  const [monthKey, setMonthKey] = useState<string>("");
-  const [data, setData] = useState<AnalyticsPayload | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [needsSetup, setNeedsSetup] = useState(false);
+  const {
+    configured,
+    loading,
+    categories,
+    transactions: allTransactions,
+    ledgers,
+    reconnect,
+  } = useFinanceStore();
 
-  // Inline budget edit state
+  const [monthKey, setMonthKey] = useState<string>("");
   const [editingBudgetId, setEditingBudgetId] = useState<string | null>(null);
   const [budgetInput, setBudgetInput] = useState("");
-
-  const fetchAnalytics = useCallback(async (targetMonth: string, force = false) => {
-    const cacheKey = `analytics:${targetMonth}`;
-    if (!force) {
-      const cached = getCached<AnalyticsPayload>(cacheKey);
-      if (cached) {
-        setNeedsSetup(false);
-        setData(cached);
-        setLoading(false);
-        return;
-      }
-    }
-
-    setLoading(true);
-    try {
-      const year = targetMonth.slice(0, 4);
-      const res = await fetch(
-        `/api/analytics?month=${encodeURIComponent(targetMonth)}&year=${encodeURIComponent(year)}`,
-        { cache: "no-store" }
-      );
-      const json = await res.json();
-      if (res.status === 503 && json.error === "MONGODB_NOT_CONFIGURED") {
-        setNeedsSetup(true);
-        setData(null);
-        return;
-      }
-      if (res.ok) {
-        setNeedsSetup(false);
-        setCached(cacheKey, json);
-        setData(json);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, []);
 
   useEffect(() => {
     setMonthKey(getCurrentMonthKey());
   }, []);
 
-  useEffect(() => {
-    if (monthKey) {
-      fetchAnalytics(monthKey);
-    }
-  }, [monthKey, fetchAnalytics]);
+  const analytics = useMemo(() => {
+    if (!monthKey || !/^\d{4}-\d{2}$/.test(monthKey)) return null;
 
-  useEffect(() => {
-    const onRefresh = () => {
-      if (monthKey) fetchAnalytics(monthKey, true);
+    const year = monthKey.slice(0, 4);
+    const monthTxs = allTransactions.filter((t) => t.monthKey === monthKey);
+    const yearTxs = allTransactions.filter((t) => t.monthKey.startsWith(`${year}-`));
+    const catMap = new Map(categories.map((c) => [c.name, c]));
+
+    const debitCatTotals = new Map<string, { total: number; count: number }>();
+    const paymentTotals = new Map<string, { total: number; count: number }>();
+
+    let totalDebits = 0;
+    let totalCredits = 0;
+    let weekdaySpend = 0;
+    let weekendSpend = 0;
+    const weekdayDays = new Set<string>();
+    const weekendDays = new Set<string>();
+    let investmentTotal = 0;
+
+    const [yNum, mNum] = monthKey.split("-").map(Number);
+    const daysInMonth = new Date(yNum, mNum, 0).getDate();
+    const dailyMap = new Map<
+      number,
+      { day: number; date: string; debit: number; credit: number }
+    >();
+    for (let d = 1; d <= daysInMonth; d++) {
+      dailyMap.set(d, {
+        day: d,
+        date: `${monthKey}-${String(d).padStart(2, "0")}`,
+        debit: 0,
+        credit: 0,
+      });
+    }
+
+    for (const tx of monthTxs) {
+      const dayNum = Number(tx.date.slice(8, 10));
+      const dayEntry = dailyMap.get(dayNum);
+
+      if (tx.type === "debit") {
+        totalDebits += tx.amount;
+        if (dayEntry) dayEntry.debit += tx.amount;
+
+        const prev = debitCatTotals.get(tx.category) ?? { total: 0, count: 0 };
+        debitCatTotals.set(tx.category, {
+          total: prev.total + tx.amount,
+          count: prev.count + 1,
+        });
+
+        const method = tx.paymentMethod || "Other";
+        const prevMethod = paymentTotals.get(method) ?? { total: 0, count: 0 };
+        paymentTotals.set(method, {
+          total: prevMethod.total + tx.amount,
+          count: prevMethod.count + 1,
+        });
+
+        const [ty, tm, td] = tx.date.split("-").map(Number);
+        const dow = new Date(ty, tm - 1, td).getDay();
+        if (dow === 0 || dow === 6) {
+          weekendSpend += tx.amount;
+          weekendDays.add(tx.date);
+        } else {
+          weekdaySpend += tx.amount;
+          weekdayDays.add(tx.date);
+        }
+
+        if (tx.category.toLowerCase().includes("invest")) {
+          investmentTotal += tx.amount;
+        }
+      } else {
+        totalCredits += tx.amount;
+        if (dayEntry) dayEntry.credit += tx.amount;
+      }
+    }
+
+    const categoryBreakdown = Array.from(debitCatTotals.entries())
+      .map(([name, stat]) => {
+        const meta = catMap.get(name);
+        return {
+          _id: meta?._id ?? "",
+          name,
+          icon: meta?.icon ?? "🏷️",
+          color: meta?.color ?? "#6366f1",
+          total: stat.total,
+          count: stat.count,
+          percent:
+            totalDebits > 0
+              ? Math.round((stat.total / totalDebits) * 1000) / 10
+              : 0,
+        };
+      })
+      .sort((a, b) => b.total - a.total);
+
+    const paymentMethodBreakdown = Array.from(paymentTotals.entries())
+      .map(([method, stat]) => ({
+        method,
+        total: stat.total,
+        count: stat.count,
+        percent:
+          totalDebits > 0
+            ? Math.round((stat.total / totalDebits) * 1000) / 10
+            : 0,
+      }))
+      .sort((a, b) => b.total - a.total);
+
+    const dailyTrend = Array.from(dailyMap.values());
+    const highestSpendDay = dailyTrend.reduce(
+      (best, cur) => (cur.debit > best.debit ? cur : best),
+      { day: 0, date: "", debit: 0, credit: 0 }
+    );
+
+    const topExpenses = monthTxs
+      .filter((t) => t.type === "debit")
+      .sort((a, b) => b.amount - a.amount)
+      .slice(0, 5)
+      .map((t) => ({
+        _id: t._id,
+        title: t.title,
+        amount: t.amount,
+        category: t.category,
+        date: t.date,
+        paymentMethod: t.paymentMethod,
+        icon: catMap.get(t.category)?.icon ?? "🏷️",
+      }));
+
+    const monthlyOverview = MONTH_NAMES.map((label, idx) => {
+      const mk = `${year}-${String(idx + 1).padStart(2, "0")}`;
+      let debits = 0;
+      let credits = 0;
+      for (const tx of yearTxs) {
+        if (tx.monthKey === mk) {
+          if (tx.type === "debit") debits += tx.amount;
+          else credits += tx.amount;
+        }
+      }
+      const openingBalance = ledgers[mk]?.openingBalance ?? 0;
+      return {
+        monthKey: mk,
+        label,
+        openingBalance,
+        credits,
+        debits,
+        netBalance: openingBalance + credits - debits,
+      };
+    });
+
+    const budgets = categories
+      .filter((c) => c.kind !== "credit")
+      .map((c) => ({
+        _id: c._id,
+        name: c.name,
+        icon: c.icon,
+        color: c.color,
+        monthlyBudget: c.monthlyBudget ?? 0,
+        spent: debitCatTotals.get(c.name)?.total ?? 0,
+      }));
+
+    return {
+      year,
+      summary: {
+        totalDebits,
+        totalCredits,
+        investmentTotal,
+        investmentPercent:
+          totalDebits > 0
+            ? Math.round((investmentTotal / totalDebits) * 1000) / 10
+            : 0,
+        highestSpendCategory: categoryBreakdown[0] ?? null,
+        highestSpendDay: highestSpendDay.debit > 0 ? highestSpendDay : null,
+        weekdayVsWeekend: {
+          weekdayAvg: weekdayDays.size > 0 ? weekdaySpend / weekdayDays.size : 0,
+          weekendAvg: weekendDays.size > 0 ? weekendSpend / weekendDays.size : 0,
+        },
+      },
+      categoryBreakdown,
+      paymentMethodBreakdown,
+      dailyTrend,
+      monthlyOverview,
+      topExpenses,
+      budgets,
     };
-    window.addEventListener(REFRESH_EVENT, onRefresh);
-    return () => window.removeEventListener(REFRESH_EVENT, onRefresh);
-  }, [monthKey, fetchAnalytics]);
+  }, [monthKey, allTransactions, categories, ledgers]);
 
   async function saveBudget(catId: string) {
     const val = Math.max(0, Number(budgetInput) || 0);
-    const res = await fetch(`/api/categories/${catId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ monthlyBudget: val }),
-    });
-    if (res.ok) {
-      invalidateAllCache();
-      setEditingBudgetId(null);
-      await fetchAnalytics(monthKey, true);
-    }
+    await updateCategory(catId, { monthlyBudget: val }, categories);
+    setEditingBudgetId(null);
   }
 
-  if (needsSetup) {
+  if (!configured) {
     return (
       <div className="px-4 py-6">
-        <SetupBanner onRetry={() => fetchAnalytics(monthKey)} />
+        <SetupBanner onRetry={reconnect} />
       </div>
     );
   }
 
-  const s = data?.summary;
+  const s = analytics?.summary;
 
   return (
     <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
@@ -230,7 +280,7 @@ export function AnalyticsClient() {
             Spending Analytics
           </h1>
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            Deep breakdown of where your money goes — including all your custom categories.
+            Instant live breakdown of where your money goes — including all custom categories.
           </p>
         </div>
 
@@ -255,7 +305,7 @@ export function AnalyticsClient() {
         </div>
       </div>
 
-      {/* 4 Creative Insight Cards */}
+      {/* 4 Insight Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
           <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-zinc-500">
@@ -268,7 +318,8 @@ export function AnalyticsClient() {
                 {s.highestSpendCategory.icon} {s.highestSpendCategory.name}
               </p>
               <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                {maskAmount(formatINR(s.highestSpendCategory.total))} ({s.highestSpendCategory.percent}% of spend)
+                {maskAmount(formatINR(s.highestSpendCategory.total))} (
+                {s.highestSpendCategory.percent}% of spend)
               </p>
             </>
           ) : (
@@ -328,7 +379,7 @@ export function AnalyticsClient() {
         </div>
       </div>
 
-      {loading && !data ? (
+      {loading && !analytics ? (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div className="h-80 animate-pulse rounded-2xl bg-white dark:bg-zinc-900" />
           <div className="h-80 animate-pulse rounded-2xl bg-white dark:bg-zinc-900" />
@@ -345,12 +396,12 @@ export function AnalyticsClient() {
                 Total Debits: {maskAmount(formatINR(s?.totalDebits ?? 0))}
               </p>
 
-              {data?.categoryBreakdown.length ? (
+              {analytics?.categoryBreakdown.length ? (
                 <div className="h-72 w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
                       <Pie
-                        data={data.categoryBreakdown}
+                        data={analytics.categoryBreakdown}
                         dataKey="total"
                         nameKey="name"
                         cx="50%"
@@ -359,7 +410,7 @@ export function AnalyticsClient() {
                         outerRadius={105}
                         paddingAngle={2}
                       >
-                        {data.categoryBreakdown.map((entry) => (
+                        {analytics.categoryBreakdown.map((entry) => (
                           <Cell key={entry.name} fill={entry.color} />
                         ))}
                       </Pie>
@@ -384,9 +435,9 @@ export function AnalyticsClient() {
               <h2 className="mb-4 text-base font-semibold text-zinc-900 dark:text-zinc-100">
                 Where You Spent More (Ranked)
               </h2>
-              {data?.categoryBreakdown.length ? (
+              {analytics?.categoryBreakdown.length ? (
                 <div className="space-y-3.5 max-h-80 overflow-y-auto pr-1">
-                  {data.categoryBreakdown.map((cat) => (
+                  {analytics.categoryBreakdown.map((cat) => (
                     <div key={cat.name} className="space-y-1.5">
                       <div className="flex items-center justify-between text-sm">
                         <div className="flex items-center gap-2">
@@ -437,7 +488,7 @@ export function AnalyticsClient() {
             </p>
             <div className="h-72 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={data?.dailyTrend ?? []}>
+                <AreaChart data={analytics?.dailyTrend ?? []}>
                   <defs>
                     <linearGradient id="debitGrad" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.35} />
@@ -477,14 +528,14 @@ export function AnalyticsClient() {
           {/* Row 3: 12-Month Year Overview */}
           <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
             <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
-              {data?.year ?? monthKey.slice(0, 4)} Full-Year Overview
+              {analytics?.year ?? monthKey.slice(0, 4)} Full-Year Overview
             </h2>
             <p className="mb-4 text-xs text-zinc-500">
               Monthly Credits vs Debits across the year
             </p>
             <div className="h-72 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={data?.monthlyOverview ?? []}>
+                <BarChart data={analytics?.monthlyOverview ?? []}>
                   <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.15} />
                   <XAxis dataKey="label" tick={{ fontSize: 11 }} />
                   <YAxis tick={{ fontSize: 11 }} />
@@ -516,9 +567,9 @@ export function AnalyticsClient() {
                   Payment Mode Breakdown
                 </h2>
               </div>
-              {data?.paymentMethodBreakdown.length ? (
+              {analytics?.paymentMethodBreakdown.length ? (
                 <div className="space-y-3">
-                  {data.paymentMethodBreakdown.map((pm) => (
+                  {analytics.paymentMethodBreakdown.map((pm) => (
                     <div key={pm.method} className="space-y-1">
                       <div className="flex items-center justify-between text-sm">
                         <span className="font-medium text-zinc-800 dark:text-zinc-200">
@@ -554,9 +605,9 @@ export function AnalyticsClient() {
               <h2 className="mb-4 text-base font-semibold text-zinc-900 dark:text-zinc-100">
                 Top 5 Biggest Expenses
               </h2>
-              {data?.topExpenses.length ? (
+              {analytics?.topExpenses.length ? (
                 <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
-                  {data.topExpenses.map((tx, idx) => (
+                  {analytics.topExpenses.map((tx, idx) => (
                     <li
                       key={tx._id}
                       className="flex items-center justify-between py-2.5 text-sm"
@@ -603,7 +654,7 @@ export function AnalyticsClient() {
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {(data?.budgets ?? []).map((b) => {
+              {(analytics?.budgets ?? []).map((b) => {
                 const pct =
                   b.monthlyBudget > 0
                     ? Math.round((b.spent / b.monthlyBudget) * 100)
