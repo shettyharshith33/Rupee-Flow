@@ -40,6 +40,7 @@ import { SetupBanner } from "./SetupBanner";
 import { CategoryCreatorModal } from "./CategoryCreatorModal";
 import { ManageCategoriesModal } from "./ManageCategoriesModal";
 import { OpeningBalanceModal } from "./OpeningBalanceModal";
+import { usePrivacy } from "./PrivacyProvider";
 import {
   getCached,
   setCached,
@@ -48,6 +49,7 @@ import {
 } from "@/lib/client-cache";
 
 export function DashboardClient() {
+  const { maskAmount } = usePrivacy();
   const [monthKey, setMonthKey] = useState<string>("");
   const [todayISO, setTodayISO] = useState<string>("");
   const [yesterdayISO, setYesterdayISO] = useState<string>("");
@@ -448,10 +450,10 @@ export function DashboardClient() {
                 : "text-zinc-900 dark:text-zinc-50"
             }`}
           >
-            {loading && !data ? "—" : formatINR(data?.monthBalance ?? 0)}
+            {loading && !data ? "—" : maskAmount(formatINR(data?.monthBalance ?? 0))}
           </p>
           <p className="mt-1 truncate text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400">
-            Open: <span className="font-medium text-zinc-700 dark:text-zinc-300">{formatINR(data?.openingBalance ?? 0)}</span>
+            Open: <span className="font-medium text-zinc-700 dark:text-zinc-300">{maskAmount(formatINR(data?.openingBalance ?? 0))}</span>
           </p>
         </div>
 
@@ -464,7 +466,7 @@ export function DashboardClient() {
             <Sparkles className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-indigo-200" />
           </div>
           <p className="mt-1.5 sm:mt-2 text-lg sm:text-2xl font-bold tracking-tight tabular-nums">
-            {loading && !data ? "—" : formatINR(data?.totalBalance ?? 0)}
+            {loading && !data ? "—" : maskAmount(formatINR(data?.totalBalance ?? 0))}
           </p>
           <p className="mt-1 truncate text-[11px] sm:text-xs text-indigo-100/90">
             All-time · Live
@@ -482,10 +484,10 @@ export function DashboardClient() {
             </span>
           </div>
           <p className="mt-1.5 sm:mt-2 text-lg sm:text-2xl font-bold tracking-tight text-rose-600 dark:text-rose-400 tabular-nums">
-            {loading && !data ? "—" : formatINR(data?.monthDebits ?? 0)}
+            {loading && !data ? "—" : maskAmount(formatINR(data?.monthDebits ?? 0))}
           </p>
           <p className="mt-1 truncate text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400">
-            Today: <span className="font-medium text-zinc-700 dark:text-zinc-300">{formatINR(data?.todaySpent ?? 0)}</span>
+            Today: <span className="font-medium text-zinc-700 dark:text-zinc-300">{maskAmount(formatINR(data?.todaySpent ?? 0))}</span>
           </p>
         </div>
 
@@ -500,7 +502,7 @@ export function DashboardClient() {
             </span>
           </div>
           <p className="mt-1.5 sm:mt-2 text-lg sm:text-2xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400 tabular-nums">
-            {loading && !data ? "—" : formatINR(data?.monthCredits ?? 0)}
+            {loading && !data ? "—" : maskAmount(formatINR(data?.monthCredits ?? 0))}
           </p>
           <p className="mt-1 truncate text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400">
             Saved: <span className="font-semibold text-emerald-600 dark:text-emerald-400">{data?.savingsRate ?? 0}%</span>
@@ -514,10 +516,10 @@ export function DashboardClient() {
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span className="font-medium text-zinc-800 dark:text-zinc-200">
               🎯 {formatMonthLabel(monthKey)} Savings Target:{" "}
-              <strong>{formatINR(data.savingsGoal)}</strong>
+              <strong>{maskAmount(formatINR(data.savingsGoal))}</strong>
             </span>
             <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
-              {formatINR(data.monthBalance)} saved ({savingsProgress}%)
+              {maskAmount(formatINR(data.monthBalance))} saved ({savingsProgress}%)
             </span>
           </div>
           <div className="mt-2.5 h-2.5 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">

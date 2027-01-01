@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/ThemeProvider";
+import { PrivacyProvider } from "@/components/PrivacyProvider";
 import { PwaProvider } from "@/components/PwaManager";
 import { Navbar } from "@/components/Navbar";
 import { MobileBottomNav } from "@/components/MobileBottomNav";
@@ -61,11 +62,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="min-h-full flex flex-col bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
         <ThemeProvider>
-          <PwaProvider>
-            <Navbar />
-            <main className="flex-1 pb-24 md:pb-8">{children}</main>
-            <MobileBottomNav />
-          </PwaProvider>
+          <PrivacyProvider>
+            <PwaProvider>
+              <Navbar />
+              <main className="flex-1 pb-24 md:pb-8">{children}</main>
+              <MobileBottomNav />
+            </PwaProvider>
+          </PrivacyProvider>
         </ThemeProvider>
       </body>
     </html>

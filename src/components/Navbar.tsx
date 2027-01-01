@@ -13,8 +13,11 @@ import {
   IndianRupee,
   Download,
   RefreshCw,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { usePwaInstall } from "./PwaManager";
+import { usePrivacy } from "./PrivacyProvider";
 import { triggerAppRefresh } from "@/lib/client-cache";
 
 const NAV_ITEMS = [
@@ -26,6 +29,7 @@ const NAV_ITEMS = [
 export function Navbar() {
   const pathname = usePathname();
   const { resolvedTheme, setTheme } = useTheme();
+  const { hideBalances, toggleHideBalances } = usePrivacy();
   const { canInstall, isInstalled, triggerInstall } = usePwaInstall();
   const [mounted, setMounted] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -114,6 +118,25 @@ export function Navbar() {
               <span>Install App</span>
             </button>
           )}
+
+          {/* Privacy Eye Toggle — Hide/Show sensitive balances */}
+          <button
+            type="button"
+            onClick={toggleHideBalances}
+            aria-label={hideBalances ? "Show balances" : "Hide balances"}
+            title={hideBalances ? "Show balances" : "Hide balances"}
+            className={`flex h-9 w-9 items-center justify-center rounded-lg border transition-transform active:scale-95 ${
+              hideBalances
+                ? "border-indigo-300 bg-indigo-50 text-indigo-600 dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-400"
+                : "border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            }`}
+          >
+            {hideBalances ? (
+              <EyeOff className="h-4 w-4" />
+            ) : (
+              <Eye className="h-4 w-4" />
+            )}
+          </button>
 
           <button
             type="button"

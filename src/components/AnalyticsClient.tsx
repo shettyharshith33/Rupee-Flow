@@ -35,6 +35,7 @@ import {
   formatINR,
 } from "@/lib/format";
 import { SetupBanner } from "./SetupBanner";
+import { usePrivacy } from "./PrivacyProvider";
 import {
   getCached,
   setCached,
@@ -133,6 +134,7 @@ interface AnalyticsPayload {
 }
 
 export function AnalyticsClient() {
+  const { maskAmount } = usePrivacy();
   const [monthKey, setMonthKey] = useState<string>("");
   const [data, setData] = useState<AnalyticsPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -266,7 +268,7 @@ export function AnalyticsClient() {
                 {s.highestSpendCategory.icon} {s.highestSpendCategory.name}
               </p>
               <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                {formatINR(s.highestSpendCategory.total)} ({s.highestSpendCategory.percent}% of spend)
+                {maskAmount(formatINR(s.highestSpendCategory.total))} ({s.highestSpendCategory.percent}% of spend)
               </p>
             </>
           ) : (
@@ -282,7 +284,7 @@ export function AnalyticsClient() {
           {s?.highestSpendDay ? (
             <>
               <p className="mt-2 text-xl font-bold text-rose-600 dark:text-rose-400">
-                {formatINR(s.highestSpendDay.debit)}
+                {maskAmount(formatINR(s.highestSpendDay.debit))}
               </p>
               <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
                 on {s.highestSpendDay.date}
@@ -299,7 +301,7 @@ export function AnalyticsClient() {
             <TrendingUp className="h-4 w-4 text-indigo-500" />
           </div>
           <p className="mt-2 text-xl font-bold text-indigo-600 dark:text-indigo-400">
-            {formatINR(s?.investmentTotal ?? 0)}
+            {maskAmount(formatINR(s?.investmentTotal ?? 0))}
           </p>
           <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
             {s?.investmentPercent ?? 0}% of total debits
@@ -314,13 +316,13 @@ export function AnalyticsClient() {
           <p className="mt-2 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
             Weekday avg:{" "}
             <span className="text-indigo-600 dark:text-indigo-400">
-              {formatINR(Math.round(s?.weekdayVsWeekend.weekdayAvg ?? 0))}
+              {maskAmount(formatINR(Math.round(s?.weekdayVsWeekend.weekdayAvg ?? 0)))}
             </span>
           </p>
           <p className="mt-1 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
             Weekend avg:{" "}
             <span className="text-rose-600 dark:text-rose-400">
-              {formatINR(Math.round(s?.weekdayVsWeekend.weekendAvg ?? 0))}
+              {maskAmount(formatINR(Math.round(s?.weekdayVsWeekend.weekendAvg ?? 0)))}
             </span>
           </p>
         </div>
@@ -340,7 +342,7 @@ export function AnalyticsClient() {
                 Spending by Category
               </h2>
               <p className="mb-4 text-xs text-zinc-500">
-                Total Debits: {formatINR(s?.totalDebits ?? 0)}
+                Total Debits: {maskAmount(formatINR(s?.totalDebits ?? 0))}
               </p>
 
               {data?.categoryBreakdown.length ? (
