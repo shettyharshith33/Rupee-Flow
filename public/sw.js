@@ -1,4 +1,4 @@
-const CACHE_NAME = "rupeeflow-2027-v3";
+const CACHE_NAME = "rupeeflow-2027-v4";
 const STATIC_ASSETS = [
   "/",
   "/analytics",
@@ -35,13 +35,33 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Always network-first for API routes so balances stay live
+  // API routes: always go to network (client-cache.ts already caches API responses in localStorage)
   if (url.pathname.startsWith("/api/")) {
     event.respondWith(fetch(req));
     return;
   }
 
-  // Network-first with cache fallback for pages & static assets
+  // Immutable hashed assets (/_next/static/* and /icons/*): Cache-First (0 network requests on reload!)
+  if (
+    url.pathname.startsWith("/_next/static/") ||
+    url.pathname.startsWith("/icons/")
+  ) {
+    event.respondWith(
+      caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((res) => {
+          if (res && res.status === 200 && res.type === "basic") {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+          }
+          return res;
+        });
+      })
+    );
+    return;
+  }
+
+  // HTML pages: Network-first with cache fallback
   event.respondWith(
     fetch(req)
       .then((res) => {
