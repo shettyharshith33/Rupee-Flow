@@ -1,69 +1,77 @@
 # RupeeFlow 2027 💸
 
-A blazing-fast, offline-first, installable **Personal Expense & Wealth Tracker** built with **Next.js (App Router)**, **Tailwind CSS**, **Recharts**, and **Firebase Cloud Firestore**. Track every single rupee with **0ms optimistic writes**, **real-time cross-device sync**, custom categories, recurring bills, deep analytics, privacy mode, dark/light mode, and a native mobile app feel (PWA).
+**RupeeFlow 2027** is a fast, offline-first, installable **Personal Expense & Wealth Tracker** built with **Next.js** and **Firebase Cloud Firestore**. Log every single ₹1 transaction in seconds with real-time balances, custom categories (create/edit/delete), monthly opening balances & savings goals, recurring bills/SIPs, rich spending analytics, privacy mode (eye toggle), dark/light mode, and a native mobile app feel (PWA) — 100% free to self-host.
+
+### What You Get
+- **0ms Instant Writes & Offline Support:** Works even without internet (IndexedDB cache) and syncs live across your phone & laptop.
+- **Daily Ledger:** Auto-fetches today's local date, supports past dates, debit/credit tracking, payment modes (Google Pay, Slice, UPI, Cash, Card, Bank), search/filters, and CSV export.
+- **Analytics (`/analytics`):** Category donut chart, daily cashflow trend, 12-month overview, payment mode breakdown, top 5 expenses, weekday vs weekend spend, investments tracker, and monthly category budgets.
+- **Recurring Bills (`/recurring`):** Track monthly rent, WiFi, EMIs, or SIPs and log them in one tap.
+- **Privacy Eye Toggle & Installable Mobile App (PWA):** Hide sensitive balances (`₹•••••`) in public and install full-screen on Android, iPhone, or Desktop.
 
 ---
 
-## ✨ Features
+## 🚀 Step-by-Step Setup Guide
 
-- **Instant 0ms Writes & Offline-First PWA:** Powered by Cloud Firestore's persistent IndexedDB cache — log expenses even without internet, and watch them sync automatically across your phone and laptop in real time.
-- **Daily Expense & Income Ledger:** Auto-fetches today's local date with quick `Today` / `Yesterday` shortcuts and a calendar picker for past dates.
-- **Real-Time Balances:** Automatically computes **This Month's Balance**, **Total Overall Balance**, **Daily Burn Rate**, and **Savings Rate** on every debit or credit.
-- **Monthly Opening Balance & Savings Target:** Set an opening balance and monthly savings goal with a live progress bar.
-- **Custom Categories (Create, Edit & Delete):** Pre-seeded with 13 default categories. Add your own categories with custom emoji, chart color, and monthly budget — or rename/delete existing ones (renaming cascades automatically across past transactions & analytics).
-- **Dedicated Analytics Page (`/analytics`):**
-  - Spending by Category Donut Chart + ranked percentage breakdown
-  - Daily Cashflow Trend (Debits vs Credits)
-  - 12-Month Full-Year Overview
-  - Payment Mode breakdown (Google Pay, Slice, UPI, Cash, Bank Transfer, Card)
-  - Top 5 Biggest Expenses, Total Invested, and Weekday vs Weekend spend insights
-  - Monthly Category Budgets with live progress bars
-- **Recurring Bills & SIPs (`/recurring`):** Track fixed monthly bills/SIPs and log them in one click.
-- **Privacy Mode (Eye Toggle):** One-tap eye icon in the header masks sensitive balances (`₹•••••`) when using the app in public.
-- **Dark & Light Mode** + **CSV Export**.
+Anyone can run their own private instance of RupeeFlow in **~5 minutes for free** using Firebase Spark (Free Tier) + Vercel Hobby (Free Tier).
+
+### Prerequisites
+- [Node.js 18+](https://nodejs.org/) installed on your computer
+- A free [Google / Firebase account](https://console.firebase.google.com/)
+- A free [GitHub](https://github.com/) & [Vercel](https://vercel.com/) account (for hosting & installing on your phone)
 
 ---
 
-## 🛠️ Tech Stack
-
-- **Framework:** Next.js 16 (App Router, TypeScript)
-- **Styling:** Tailwind CSS v4 + `next-themes`
-- **Database:** Firebase Cloud Firestore (Spark Free Tier — real-time + IndexedDB offline cache)
-- **Charts & Icons:** Recharts + Lucide React
-
----
-
-## 🚀 Getting Started (Local Setup)
-
-### 1. Clone the repository
+### Step 1: Clone the Repository & Install Dependencies
 
 ```bash
 git clone https://github.com/shettyharshith33/Rupee-Flow.git
 cd Rupee-Flow
-```
-
-### 2. Install dependencies
-
-```bash
 npm install
 ```
 
-### 3. Set up your own free Firebase Cloud Firestore database
+---
 
-1. Create a free project at [Firebase Console](https://console.firebase.google.com/).
-2. Go to **Build → Firestore Database → Create database** → select **Standard edition** → pick a nearby region (e.g., `asia-south1` Mumbai) → start in **test mode**.
-   - *(Tip: Default test mode expires after 30 days. Under **Firestore → Rules**, update the rule or add Firebase Authentication before day 30 so your tracker keeps working all year.)*
-3. Go to **Project Settings (⚙️) → Your apps → Add Web App (`</>`)** and copy your `firebaseConfig` values.
+### Step 2: Create a Free Firebase Project
 
-### 4. Configure environment variables
+1. Go to **[console.firebase.google.com](https://console.firebase.google.com/)** and sign in with Google.
+2. Click **Create a Firebase project** (or **Add project**).
+3. Enter a project name (e.g., `RupeeFlow 2027`) and click **Continue**.
+4. Google Analytics is optional (you can toggle it off) → click **Create project** → **Continue**.
 
-Copy `.env.example` to `.env.local`:
+![Step 1: Create a Firebase Project](./docs/images/step1-firebase-project.jpg)
+
+---
+
+### Step 3: Create Your Cloud Firestore Database
+
+1. In the left sidebar of your Firebase project, open **Build → Firestore Database**.
+2. Click **Create database** and keep **Standard edition**.
+3. Choose the **Location** closest to you (e.g., **`asia-south1 (Mumbai)`** for India) and click **Next**.
+4. Select **Start in test mode** and click **Create**.
+
+![Step 2: Create Cloud Firestore Database](./docs/images/step2-firestore-database.jpg)
+
+> **Important (30-Day Test Mode Note):** Firebase's default "test mode" rule expires after **30 days**. Before day 30, go to **Firestore Database → Rules** in Firebase Console and update the expiration date (or add Firebase Authentication) so your tracker continues working smoothly all year.
+
+---
+
+### Step 4: Register a Web App & Configure `.env.local`
+
+1. Click the **⚙️ gear icon** next to *Project Overview* (top left) → **Project settings**.
+2. Scroll down to **Your apps** and click the **`</>` (Web)** icon.
+3. Enter an app nickname (e.g., `RupeeFlow Web`) and click **Register app**.
+4. Copy the 6 values from the `firebaseConfig` snippet shown on screen.
+
+![Step 3: Copy Firebase Web Config to .env.local](./docs/images/step3-firebase-config.jpg)
+
+5. In the root of your cloned project, copy `.env.example` to `.env.local`:
 
 ```bash
 cp .env.example .env.local
 ```
 
-Fill in your Firebase Web App config in `.env.local`:
+6. Open `.env.local` and paste your 6 Firebase values:
 
 ```env
 NEXT_PUBLIC_FIREBASE_API_KEY=your_api_key
@@ -74,36 +82,45 @@ NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=your_sender_id
 NEXT_PUBLIC_FIREBASE_APP_ID=your_app_id
 ```
 
-### 5. Run the development server
+7. Start the app locally to verify everything works:
 
 ```bash
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) — the 13 default categories auto-seed into Firestore on first load!
+Open **[http://localhost:3000](http://localhost:3000)** — the 13 default categories will automatically seed into your Firestore database on first load!
 
 ---
 
-## ☁️ Deploy to Vercel (Free) & Install on Your Phone
+### Step 5: Host for Free on Vercel & Install as a Mobile App (PWA)
 
-1. Fork or push this repo to your own GitHub account.
-2. Go to [vercel.com/new](https://vercel.com/new) and import your repository.
-3. Under **Environment Variables**, add the 6 `NEXT_PUBLIC_FIREBASE_*` keys from `.env.local`.
-4. Click **Deploy**.
+Browsers require **HTTPS** to install a Progressive Web App on your phone. Deploying to Vercel takes ~1 minute:
 
-### Install as a Mobile App (PWA)
-- **Android (Chrome):** Open your deployed Vercel URL → tap **Install App** in the top bar or bottom banner.
-- **iPhone (Safari):** Open your deployed Vercel URL → tap **Share** → **Add to Home Screen**.
+1. **Fork** this repository (or push your own copy to GitHub).
+2. Go to **[vercel.com/new](https://vercel.com/new)**, sign in with GitHub, find **`Rupee-Flow`**, and click **Import**.
+3. Expand **Environment Variables** and add all **6 `NEXT_PUBLIC_FIREBASE_*` keys** from your `.env.local`.
+4. Click **Deploy** and wait ~45 seconds for your live `https://your-app.vercel.app` URL.
+5. **Install on your phone:**
+   - **Android (Chrome):** Open your Vercel URL → tap **Install App** in the top bar or bottom banner.
+   - **iPhone (Safari):** Open your Vercel URL → tap **Share** → **Add to Home Screen**.
+
+![Step 4: Deploy on Vercel and Install PWA](./docs/images/step4-vercel-deploy.jpg)
+
+---
+
+## 🔒 Privacy & Security
+
+- **No personal data or secrets are stored in this repository.** `.env.local` and `*.env` are gitignored.
+- Each user connects their **own** Firebase project.
+- RupeeFlow is designed as a **personal single-user app** (no login screen by default) — **keep your deployed Vercel URL private** so only you can access your data.
 
 ---
 
-## 🔒 Privacy & Security Note
+## 🛠️ Tech Stack
 
-- **No personal data or credentials are stored in this repository.** `.env.local` and `*.env` are gitignored.
-- This app is designed as a **personal single-user tracker** (no login screen by default). **Keep your deployed Vercel URL private** or add Firebase Authentication + Security Rules if sharing publicly.
-
----
+- **Next.js 16** (App Router, TypeScript) · **Tailwind CSS v4** · **Recharts** · **Lucide React**
+- **Firebase Cloud Firestore** (Spark Free Tier: 1 GiB storage, 50K reads/day, 20K writes/day, offline IndexedDB cache)
 
 ## 📄 License
 
-MIT — feel free to fork, customize, and use it for your own personal finance tracking!
+MIT — free to fork, customize, and use for your own personal finance tracking.
